@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -67,7 +68,8 @@ func run() error {
 		[]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}); err != nil {
 		return err
 	}
-	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: logging.HTTPMiddleware(mux, "X-User-Id", "X-Justification"), ReadHeaderTimeout: 10 * time.Second}
+	handler := logging.HTTPMiddleware(encodeJustification(mux), "X-User-Id", "X-Justification")
+	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 
 	slog.Info("app started", "grpc", cfg.GRPCAddr, "http", cfg.HTTPAddr, "pdp", cfg.PDPURL,
 		"wait_timeout", cfg.WaitTimeout, "poll_initial", cfg.PollInitialInterval,
@@ -99,6 +101,18 @@ func headerMatcher(key string) (string, bool) {
 		return strings.ToLower(key), true
 	}
 	return runtime.DefaultHeaderMatcher(key)
+}
+
+// encodeJustification は X-Justification を URL エンコードしてから gateway に渡す。
+// gRPC の metadata には ASCII の文字しか入れられず、grpc-gateway は日本語などを含む
+// ヘッダーを黙って捨てるため。PEP 側でデコードする。
+func encodeJustification(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v := r.Header.Get("X-Justification"); v != "" {
+			r.Header.Set("X-Justification", url.QueryEscape(v))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // dialTarget は ":50051" のような待ち受けアドレスを接続先に変える。

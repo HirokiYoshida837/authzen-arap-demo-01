@@ -15,6 +15,8 @@ import (
 	"errors"
 	"log/slog"
 	mrand "math/rand/v2"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -226,7 +228,7 @@ func (p *PEP) submit(ctx context.Context, user, method string, c *authzenv1.Eval
 		Subject:  subject(user),
 		Resource: resource(method),
 		Action:   action(),
-		Context:  &authzenv1.AccessRequestContext{Justification: firstMetadata(ctx, "x-justification")},
+		Context:  &authzenv1.AccessRequestContext{Justification: justification(ctx)},
 		Denial: &authzenv1.Denial{
 			ExpiresAt:    ar.GetExpiresAt(),
 			EvaluationId: c.GetEvaluationId(),
@@ -414,6 +416,18 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// justification は metadata x-justification（URL エンコード済み）を取り出す。
+// app の HTTP 側で URL エンコードしている（cmd/app の encodeJustification）。
+func justification(ctx context.Context) string {
+	raw := firstMetadata(ctx, "x-justification")
+	v, err := url.QueryUnescape(raw)
+	if err != nil {
+		v = raw
+	}
+	// JSON に入れられない不正な UTF-8 は置き換える
+	return strings.ToValidUTF8(v, "\uFFFD")
 }
 
 func randomKey() string {

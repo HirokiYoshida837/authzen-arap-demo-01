@@ -494,3 +494,4 @@ jq 'select(.path == "/access/v1/requests" and .method == "POST") | .req' pdp.log
 | 承認したのにリクエストが返らない | 確認間隔のぶん待つ（最大 10 秒）。それより長ければ、app のログで `pep: task status` が出ているか |
 | 一覧に申請が出ない | app のログに `access request submitted` が出ているか。PDP を再起動すると申請は消える |
 | grpcurl が `Failed to dial target host` になる | PDP の gRPC（`:50061`）に向けているか。app の `:50051` には承認者 API は無い |
+| 一覧の `justification` が文字化けする・空になる | Windows の Git Bash などでは、コマンドラインの日本語が UTF-8 で送られないことがある。ヘッダーを UTF-8 のファイルに書いて `curl -H @headers.txt ...` で渡す |

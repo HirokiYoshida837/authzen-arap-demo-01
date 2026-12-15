@@ -88,6 +88,8 @@ func HTTPMiddleware(next http.Handler, headerKeys ...string) http.Handler {
 			_ = r.Body.Close()
 			r.Body = io.NopCloser(bytes.NewReader(reqBody))
 		}
+		// 後ろのハンドラがヘッダーを書き換えることがあるので、先に読んでおく
+		reqHeader := pickHeaders(r.Header, headerKeys)
 		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
 
@@ -97,8 +99,8 @@ func HTTPMiddleware(next http.Handler, headerKeys ...string) http.Handler {
 			slog.Int("status", rec.status),
 			slog.Duration("elapsed", time.Since(start)),
 		}
-		if h := pickHeaders(r.Header, headerKeys); h.Kind() == slog.KindGroup {
-			attrs = append(attrs, slog.Attr{Key: "req_header", Value: h})
+		if reqHeader.Kind() == slog.KindGroup {
+			attrs = append(attrs, slog.Attr{Key: "req_header", Value: reqHeader})
 		}
 		if len(reqBody) > 0 {
 			attrs = append(attrs, slog.Attr{Key: "req", Value: JSONValue(reqBody)})
