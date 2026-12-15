@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package authzen.v1;
+
+import "authzen/v1/authzen.proto";
+import "google/protobuf/timestamp.proto";
+
+// 承認者用の API。gRPC だけで公開し、HTTP（gateway）には載せない。
+//
+// 承認者向けの一覧・承認・却下は ARAP の範囲外（ARAP §1）。
+// ARAP の外側にある承認ワークフローとして、このデモ独自の形で用意している。
+//
+// 承認者は gRPC metadata の x-user-id で自己申告する（認証はしない）。
+service ApproverService {
+  // 未承認（pending）の申請の一覧
+  rpc ListApproveRequests(ListApproveRequestsRequest) returns (ListApproveRequestsResponse);
+
+  // 申請を承認する。申請者と承認者が同じなら PERMISSION_DENIED（自己承認の禁止）
+  rpc ApproveRequest(ApproveRequestRequest) returns (ApproveRequestResponse);
+
+  // 申請を却下する
+  rpc DenyRequest(DenyRequestRequest) returns (DenyRequestResponse);
+}
+
+message ListApproveRequestsRequest {}
+
+message ListApproveRequestsResponse {
+  repeated PendingRequest requests = 1;
+}
+
+message PendingRequest {
+  string task_id = 1;
+  Subject subject = 2;
+  Resource resource = 3;
+  Action action = 4;
+  string justification = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp expires_at = 7;
+}
+
+message ApproveRequestRequest {
+  string task_id = 1;
+  string comment = 2;
+}
+
+message ApproveRequestResponse {
+  ApprovalDecision decision = 1;
+  // 作られた承認。approved_until は承認時刻 + PDP_APPROVAL_TTL
+  Approval approval = 2;
+}
+
+message DenyRequestRequest {
+  string task_id = 1;
+  string comment = 2;
+}
+
+message DenyRequestResponse {
+  ApprovalDecision decision = 1;
+}
+
+// 承認・却下の記録
+message ApprovalDecision {
+  string task_id = 1;
+  // 決定後のタスクの状態: "approved" / "denied"
+  string status = 2;
+  // x-user-id の値
+  string decided_by = 3;
+  google.protobuf.Timestamp decided_at = 4;
+  // peer.FromContext で取った送信元アドレス
+  string decided_from = 5;
+  string comment = 6;
+}

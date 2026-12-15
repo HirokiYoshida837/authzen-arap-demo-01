@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package demo.echo.v1;
+
+import "demo/options/v1/options.proto";
+import "google/api/annotations.proto";
+
+// デモ用アプリ。呼び出し元とメソッド名を返すだけ。
+// 呼び出し元は HTTP の X-User-Id ヘッダー（gRPC metadata x-user-id）で自己申告する。
+service EchoService {
+  // 承認なしで呼べる。
+  rpc EchoAlwaysAllow(EchoAlwaysAllowRequest) returns (EchoAlwaysAllowResponse) {
+    option (google.api.http) = {get: "/v1/echo/always_allow"};
+  }
+
+  // 承認者の承認があれば呼べる。
+  rpc EchoAllowWhenApproved(EchoAllowWhenApprovedRequest) returns (EchoAllowWhenApprovedResponse) {
+    option (google.api.http) = {get: "/v1/echo/allow_when_approved"};
+    option (demo.options.v1.authz) = {require_approve: true};
+  }
+}
+
+message EchoAlwaysAllowRequest {}
+
+message EchoAlwaysAllowResponse {
+  // 例: "hello alice from /demo.echo.v1.EchoService/EchoAlwaysAllow"
+  string message = 1;
+}
+
+message EchoAllowWhenApprovedRequest {}
+
+message EchoAllowWhenApprovedResponse {
+  // 例: "hello alice from /demo.echo.v1.EchoService/EchoAllowWhenApproved"
+  string message = 1;
+}

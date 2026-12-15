@@ -1,0 +1,267 @@
+syntax = "proto3";
+
+package authzen.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// PDP が HTTP（in-process 型 grpc-gateway）で公開する API。
+// AuthZEN Authorization API と ARAP（Access Request and Approval Profile）Draft 1。
+//
+// JSON の形を仕様に合わせるため、gateway では次の設定を使う。
+//   - UseProtoNames: true      … フィールド名を snake_case のまま出す
+//   - DiscardUnknown: true     … 知らないメンバーは無視する（ARAP §17.5）
+//   - Timestamp                … RFC 3339 の文字列になる
+// 列挙値（task.status、result.mode など）は仕様どおり小文字の文字列で出すため、enum ではなく string で持つ。
+
+// ---------------------------------------------------------------------------
+// メタデータ
+// ---------------------------------------------------------------------------
+
+service MetadataService {
+  rpc GetConfiguration(GetConfigurationRequest) returns (GetConfigurationResponse) {
+    option (google.api.http) = {get: "/.well-known/authzen-configuration"};
+  }
+}
+
+message GetConfigurationRequest {}
+
+message GetConfigurationResponse {
+  string policy_decision_point = 1;
+  string access_evaluation_endpoint = 2;
+  // ARAP §12.1: MUST
+  string access_request_endpoint = 3;
+  // ARAP §12.1: SHOULD。"urn:openid:authzen:capability:access-request"
+  repeated string capabilities = 4;
+}
+
+// ---------------------------------------------------------------------------
+// 評価（AuthZEN Access Evaluation + ARAP の拡張）
+// ---------------------------------------------------------------------------
+
+service AccessEvaluationService {
+  rpc Evaluation(EvaluationRequest) returns (EvaluationResponse) {
+    option (google.api.http) = {
+      post: "/access/v1/evaluation"
+      body: "*"
+    };
+  }
+}
+
+message Subject {
+  // このデモでは "user"
+  string type = 1;
+  // X-User-Id の値
+  string id = 2;
+  google.protobuf.Struct properties = 3;
+}
+
+message Resource {
+  // このデモでは "grpc_method"
+  string type = 1;
+  // gRPC のフルメソッド名。例: "/demo.echo.v1.EchoService/EchoAllowWhenApproved"
+  string id = 2;
+  google.protobuf.Struct properties = 3;
+}
+
+message Action {
+  // このデモでは "invoke"
+  string name = 1;
+  google.protobuf.Struct properties = 2;
+}
+
+message EvaluationRequest {
+  Subject subject = 1;
+  Resource resource = 2;
+  Action action = 3;
+  EvaluationRequestContext context = 4;
+}
+
+message EvaluationRequestContext {
+  // 評価し直しのとき、タスクの result.approval をそのまま入れる（ARAP §11.7）
+  Approval approval = 1;
+}
+
+message EvaluationResponse {
+  // false も JSON に出すため optional にする
+  optional bool decision = 1;
+  EvaluationResponseContext context = 2;
+}
+
+message EvaluationResponseContext {
+  // 拒否の理由。初回は "approval_required"（デモ独自）。
+  // 評価し直しの拒否では ARAP §8.2 の値:
+  //   approval_expired / out_of_scope / grant_pending / policy_denied / approval_unverifiable
+  string reason = 1;
+  // ARAP §5.2, §12.2: 拒否と申請を結び付ける ID
+  string evaluation_id = 2;
+  google.protobuf.Timestamp evaluated_at = 3;
+  // あれば「申請できる拒否」（ARAP §5.1）
+  AccessRequestInfo access_request = 4;
+  // 評価し直しの拒否で返す（ARAP §8.2）: "request" / "retry" / "none"
+  string next_action = 5;
+  // next_action が "retry" のときの待ち秒数（ARAP §8.2）
+  optional int32 retry_after = 6;
+  // 許可したとき、使った承認を返す（ARAP §8.3）
+  Approval approval = 7;
+}
+
+// 拒否レスポンスの context.access_request（ARAP §5.1）
+message AccessRequestInfo {
+  // REQUIRED。この時刻までに申請しないと expired_denial
+  google.protobuf.Timestamp expires_at = 1;
+  string endpoint = 2;
+  string template = 3;
+  Display display = 4;
+  // PDP と ARS が別のときに使う。このデモでは出さない
+  string binding_token = 5;
+}
+
+message Display {
+  string title = 1;
+  string description = 2;
+  string call_to_action = 3;
+}
+
+// タスクの result.approval / 評価し直しの context.approval（ARAP §8.1）
+message Approval {
+  // REQUIRED
+  string id = 1;
+  google.protobuf.Timestamp approved_at = 2;
+  // REQUIRED
+  google.protobuf.Timestamp approved_until = 3;
+  // 署名付きの承認状態。このデモでは出さない
+  google.protobuf.Value state = 4;
+}
+
+// ---------------------------------------------------------------------------
+// アクセス申請とタスク（ARAP の Access Request Service）
+// ---------------------------------------------------------------------------
+
+service AccessRequestService {
+  // 申請。成功時は 202 Accepted（同期で終わった場合は 201 Created）
+  // ヘッダー Idempotency-Key を受け付ける（ARAP §11.3）
+  rpc CreateAccessRequest(CreateAccessRequestRequest) returns (CreateAccessRequestResponse) {
+    option (google.api.http) = {
+      post: "/access/v1/requests"
+      body: "*"
+    };
+  }
+
+  // タスクの状態（task.status_endpoint）
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse) {
+    option (google.api.http) = {get: "/access/v1/requests/{task_id}"};
+  }
+
+  // 取り消し（task.links.cancel）。POST と DELETE のどちらでも受け付ける（ARAP §15）
+  rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse) {
+    option (google.api.http) = {
+      post: "/access/v1/requests/{task_id}/cancel"
+      body: "*"
+      additional_bindings {delete: "/access/v1/requests/{task_id}/cancel"}
+    };
+  }
+}
+
+message CreateAccessRequestRequest {
+  // subject / resource / action は拒否された評価からそのまま写す
+  Subject subject = 1;
+  Resource resource = 2;
+  Action action = 3;
+  AccessRequestContext context = 4;
+  // REQUIRED。拒否レスポンスの値をそのまま返す
+  Denial denial = 5;
+  RequestedAccess requested_access = 6;
+  Client client = 7;
+}
+
+message AccessRequestContext {
+  // 申請時に足す業務上の理由（X-Justification ヘッダー）
+  string justification = 1;
+}
+
+// 申請に添える拒否の情報（ARAP §6.1.2）
+message Denial {
+  // REQUIRED。context.access_request.expires_at
+  google.protobuf.Timestamp expires_at = 1;
+  // binding_token が無いときは REQUIRED
+  string evaluation_id = 2;
+  string binding_token = 3;
+  google.protobuf.Timestamp evaluated_at = 4;
+  string reason = 5;
+  string template = 6;
+}
+
+message RequestedAccess {
+  google.protobuf.Timestamp requested_until = 1;
+  optional bool emergency = 2;
+}
+
+message Client {
+  string id = 1;
+  string name = 2;
+}
+
+message CreateAccessRequestResponse {
+  Task task = 1;
+  Result result = 2;
+}
+
+message GetTaskRequest {
+  string task_id = 1;
+}
+
+message GetTaskResponse {
+  Task task = 1;
+  // task.status が "approved" のときは必ず入る（ARAP §13.3）
+  Result result = 2;
+}
+
+message CancelTaskRequest {
+  string task_id = 1;
+  string reason = 2;
+  string comment = 3;
+}
+
+message CancelTaskResponse {
+  Task task = 1;
+}
+
+// タスク（ARAP §7.1）
+message Task {
+  // REQUIRED。推測できないランダム値
+  string id = 1;
+  // REQUIRED。"pending" / "approved" / "denied" / "expired" / "cancelled" / "failed"（ARAP §7.2）
+  string status = 2;
+  // REQUIRED
+  string status_endpoint = 3;
+  google.protobuf.Timestamp expires_at = 4;
+  Display display = 5;
+  Progress progress = 6;
+  Links links = 7;
+}
+
+message Progress {
+  int32 current_step = 1;
+  int32 total_steps = 2;
+  string step_name = 3;
+  repeated string awaiting = 4;
+}
+
+message Links {
+  // 申請者向けの画面
+  string ticket = 1;
+  // 承認者向けの画面
+  string review = 2;
+  // 取り消し
+  string cancel = 3;
+}
+
+// タスクの結果（ARAP §8）
+message Result {
+  // REQUIRED。base profile では "reevaluate" のみ
+  string mode = 1;
+  // mode が "reevaluate" のときは REQUIRED
+  Approval approval = 2;
+}

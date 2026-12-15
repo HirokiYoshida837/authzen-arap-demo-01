@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package demo.options.v1;
+
+import "google/protobuf/descriptor.proto";
+
+// デモ用アプリのメソッドに付けるカスタムアノテーション。
+// PDP はアプリの生成コードを import し、protoregistry 経由でこの値を読む。
+extend google.protobuf.MethodOptions {
+  AuthzOptions authz = 50001;
+}
+
+message AuthzOptions {
+  // true のメソッドは、承認者の承認がないと呼び出せない。
+  // PDP は「申請できる拒否」（context.access_request 付きの decision: false）を返す。
+  bool require_approve = 1;
+}
