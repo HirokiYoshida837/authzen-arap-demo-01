@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/logging"
 	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/pdp/config"
 	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/pdp/server"
 )
@@ -30,6 +31,7 @@ func main() {
 }
 
 func run() error {
+	logging.Setup()
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return err

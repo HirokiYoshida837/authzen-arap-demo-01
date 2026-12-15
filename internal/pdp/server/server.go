@@ -3,7 +3,6 @@ package server
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	authzenv1 "github.com/HirokiYoshida837/authzen-arap-demo-01/gen/go/authzen/v1"
+	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/logging"
 	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/pdp/approver"
 	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/pdp/ars"
 	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/pdp/config"
@@ -42,7 +42,7 @@ func New(cfg config.Config, now func() time.Time) *Servers {
 
 // GRPCServer は全サービス（承認者 API を含む）を載せた gRPC サーバーを返す。
 func (s *Servers) GRPCServer() *grpc.Server {
-	g := grpc.NewServer(grpc.UnaryInterceptor(logUnary))
+	g := grpc.NewServer(grpc.UnaryInterceptor(logging.UnaryServerInterceptor("x-user-id")))
 	authzenv1.RegisterMetadataServiceServer(g, s.Metadata)
 	authzenv1.RegisterAccessEvaluationServiceServer(g, s.Evaluation)
 	authzenv1.RegisterAccessRequestServiceServer(g, s.ARS)
@@ -64,7 +64,7 @@ func (s *Servers) HTTPHandler(ctx context.Context) (http.Handler, error) {
 	if err := authzenv1.RegisterAccessRequestServiceHandlerServer(ctx, mux, s.ARS); err != nil {
 		return nil, err
 	}
-	return logHTTP(mux), nil
+	return logging.HTTPMiddleware(mux, "Idempotency-Key", "Location", "Retry-After"), nil
 }
 
 // MetadataServer は /.well-known/authzen-configuration を返す。
@@ -80,30 +80,4 @@ func (m *MetadataServer) GetConfiguration(context.Context, *authzenv1.GetConfigu
 		AccessRequestEndpoint:    m.cfg.AccessRequestEndpoint(),
 		Capabilities:             []string{CapabilityAccessRequest},
 	}, nil
-}
-
-func logUnary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	start := time.Now()
-	resp, err := handler(ctx, req)
-	slog.Info("grpc", "method", info.FullMethod, "err", err, "elapsed", time.Since(start))
-	return resp, err
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (r *statusRecorder) WriteHeader(code int) {
-	r.status = code
-	r.ResponseWriter.WriteHeader(code)
-}
-
-func logHTTP(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
-		slog.Info("http", "method", r.Method, "path", r.URL.Path, "status", rec.status, "elapsed", time.Since(start))
-	})
 }

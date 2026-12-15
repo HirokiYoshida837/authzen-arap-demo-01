@@ -28,6 +28,7 @@ import (
 	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/app/config"
 	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/app/echo"
 	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/app/pep"
+	"github.com/HirokiYoshida837/authzen-arap-demo-01/internal/logging"
 )
 
 func main() {
@@ -38,6 +39,7 @@ func main() {
 }
 
 func run() error {
+	logging.Setup()
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return err
@@ -47,7 +49,11 @@ func run() error {
 
 	// gRPC サーバー。PEP は interceptor としてハンドラの前に入る
 	p := pep.New(cfg, pep.NewClient(cfg.PDPURL))
-	grpcServer := grpc.NewServer(grpc.UnaryInterceptor(p.UnaryServerInterceptor()))
+	// ログを先に入れて、PEP に拒否された呼び出しも記録する
+	grpcServer := grpc.NewServer(grpc.ChainUnaryInterceptor(
+		logging.UnaryServerInterceptor("x-user-id", "x-justification"),
+		p.UnaryServerInterceptor(),
+	))
 	echov1.RegisterEchoServiceServer(grpcServer, echo.Server{})
 	reflection.Register(grpcServer)
 	lis, err := net.Listen("tcp", cfg.GRPCAddr)
@@ -61,7 +67,7 @@ func run() error {
 		[]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}); err != nil {
 		return err
 	}
-	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: logHTTP(mux), ReadHeaderTimeout: 10 * time.Second}
+	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: logging.HTTPMiddleware(mux, "X-User-Id", "X-Justification"), ReadHeaderTimeout: 10 * time.Second}
 
 	slog.Info("app started", "grpc", cfg.GRPCAddr, "http", cfg.HTTPAddr, "pdp", cfg.PDPURL,
 		"wait_timeout", cfg.WaitTimeout, "poll_initial", cfg.PollInitialInterval,
@@ -101,24 +107,4 @@ func dialTarget(addr string) string {
 		return "localhost" + addr
 	}
 	return addr
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (r *statusRecorder) WriteHeader(code int) {
-	r.status = code
-	r.ResponseWriter.WriteHeader(code)
-}
-
-func logHTTP(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
-		slog.Info("http", "method", r.Method, "path", r.URL.Path, "user", r.Header.Get("X-User-Id"),
-			"status", rec.status, "elapsed", time.Since(start))
-	})
 }
