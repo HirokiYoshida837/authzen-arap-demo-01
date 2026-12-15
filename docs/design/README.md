@@ -434,7 +434,7 @@ ARAP Draft 1（2026-12-03）と照らし合わせたうえで、デモの簡略�
 | 承認者の適格性を確かめる。自己承認、委任、職務分掌、利益相反など（MUST、§13.4.1） | 自己承認の禁止だけ | 同上 |
 | PEP は Subject の代わりに申請することを示す（§13.1、ACTOR） | `client.id` だけを送る | ACTOR プロファイルは対象外 |
 
-## 7. ディレクトリ構成（案）
+## 7. ディレクトリ構成
 
 ```
 authzen-arap-demo-01/
@@ -448,21 +448,31 @@ authzen-arap-demo-01/
 │   └── pdp/               # PDP + in-process 型 gateway + 承認者用 gRPC
 └── internal/
     ├── app/
+    │   ├── config/        # 環境変数
     │   ├── echo/          # Echo ハンドラ
     │   └── pep/           # interceptor、PDP クライアント、待ち方、承認の保持
     └── pdp/
+        ├── config/        # 環境変数
         ├── policy/        # 評価、アノテーションの読み取り、approval の検証
         ├── ars/           # 申請、タスク、取り消し、冪等性
         ├── approver/      # 承認者用 gRPC
+        ├── problem/       # ARAP のエラーコード
         ├── httpx/         # gateway の設定（ステータスコード、problem+json）
+        ├── server/        # 組み立て
         └── store/         # インメモリストア
 ```
 
-## 8. デモの手順（想定）
+## 8. デモの手順
 
 ```sh
+# 0. それぞれ別の端末で起動する
+go run ./cmd/pdp
+go run ./cmd/app
+
+# grpcurl が無ければ: go install github.com/fullstorydev/grpcurl/cmd/grpcurl@latest
+
 # 1. 承認が要る API を呼ぶ（承認されるまで最大 60 秒待つ）
-curl -H 'X-User-Id: alice' localhost:8080/v1/echo/allow_when_approved
+curl -H 'X-User-Id: alice' -H 'X-Justification: 動作確認' localhost:8080/v1/echo/allow_when_approved
 
 # 2. 別の端末で、承認者が申請を確認して承認する
 grpcurl -plaintext -H 'x-user-id: bob' localhost:50061 authzen.v1.ApproverService/ListApproveRequests
